@@ -985,6 +985,68 @@
     .val-out { color: #DC2626; }
     .val-net { color: #0284C7; }
 
+    .supplier-report-banner {
+      background: linear-gradient(135deg, #050D1F 0%, #0B1E42 100%);
+      color: #FFFFFF;
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      border-radius: var(--radius-md);
+      padding: 13px 15px;
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .supplier-report-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: #7DD3FC;
+    }
+
+    .supplier-report-sub {
+      font-size: 0.8rem;
+      color: #E2E8F0;
+    }
+
+    .supplier-report-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .supplier-item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 11px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+    }
+
+    .supplier-item-check-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      flex: 1;
+      min-width: 190px;
+      cursor: pointer;
+    }
+
+    .supplier-item-check-wrap input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      margin-top: 2px;
+      cursor: pointer;
+      accent-color: #059669;
+      flex-shrink: 0;
+    }
+
     .ledger-list {
       display: flex;
       flex-direction: column;
@@ -1544,6 +1606,42 @@
         </div>
       </div>
 
+      <!-- ==================== SAÍDAS & PEÇAS POR FORNECEDOR ==================== -->
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-heading">Saídas &amp; Peças por Fornecedor</h2>
+          <span id="supplierOpenBadge" style="font-size:0.76rem; font-weight:800; color:#B91C1C; background:#FEE2E2; padding:4px 10px; border-radius:999px;">
+            Em aberto: R$ 0,00
+          </span>
+        </div>
+
+        <div class="vertical-field-list">
+          <div class="field-item">
+            <label class="field-label" for="supplierReportSelect">Fornecedor Cadastrado</label>
+            <select id="supplierReportSelect" onchange="onSupplierReportChange()">
+              <option value="__ALL__">Todos os Fornecedores</option>
+            </select>
+          </div>
+
+          <div class="supplier-report-banner">
+            <div>
+              <div class="supplier-report-title" id="supplierReportTitle">Relatório de Peças em Aberto — Todos os Fornecedores</div>
+              <div class="supplier-report-sub" id="supplierReportSummary">0 item(ns) em aberto • Peças/Saídas em aberto: R$ 0,00</div>
+            </div>
+            <div class="supplier-report-actions">
+              <button type="button" class="btn btn-success btn-sm" id="paySelectedSupplierItemsBtn" onclick="paySelectedSupplierExpenses()">
+                &#9745; Pagar Selecionados (<span id="selectedSupplierCount">0</span>)
+              </button>
+              <button type="button" class="btn btn-cyan btn-sm" id="payAllSupplierItemsBtn" onclick="payAllFilteredSupplierExpenses()">
+                &#9989; Pagamento Total
+              </button>
+            </div>
+          </div>
+
+          <div class="ledger-list" id="supplierExpensesListContainer"></div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title-row">
           <h2 class="card-heading">Extrato Geral de Entradas e Saídas</h2>
@@ -1696,6 +1794,8 @@
     let activePaymentFilter = 'ALL';
     let activeFinancePeriod = 'TOTAL';
     let selectedClientFilterName = '';
+    let selectedSupplierReportKey = '__ALL__';
+    let selectedSupplierExpenseIds = new Set();
     let firestoreDb = null;
     let firebaseAuth = null;
 
@@ -3175,6 +3275,208 @@
       return ts >= range.startTs && ts <= range.endTs;
     }
 
+    function populateSupplierReportSelect() {
+      const sel = document.getElementById('supplierReportSelect');
+      if (!sel) return;
+
+      const namesMap = new Map();
+      suppliersData.forEach((s) => {
+        const n = String(s.name || '').trim();
+        if (n) namesMap.set(normalizeText(n), n);
+      });
+      expensesData.forEach((e) => {
+        if (e.type !== 'in') {
+          const n = String(e.supplierName || '').trim();
+          if (n && !namesMap.has(normalizeText(n))) {
+            namesMap.set(normalizeText(n), n);
+          }
+        }
+      });
+
+      const sorted = [...namesMap.entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+
+      if (selectedSupplierReportKey !== '__ALL__' && !namesMap.has(selectedSupplierReportKey)) {
+        selectedSupplierReportKey = '__ALL__';
+      }
+
+      sel.innerHTML = `<option value="__ALL__">Todos os Fornecedores</option>`;
+      sorted.forEach(([key, label]) => {
+        const opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = label;
+        sel.appendChild(opt);
+      });
+      sel.value = selectedSupplierReportKey;
+    }
+
+    function onSupplierReportChange() {
+      const sel = document.getElementById('supplierReportSelect');
+      selectedSupplierReportKey = sel ? sel.value : '__ALL__';
+      selectedSupplierExpenseIds.clear();
+      renderSupplierExpensesSection();
+    }
+
+    function getFilteredSupplierExpenses(range) {
+      return expensesData.filter((e) => {
+        if (e.type === 'in') return false;
+        const ts = parseRecordTimestamp(e.date, e.updatedAt || e.createdAt);
+        if (!isWithinFinancePeriod(ts, range)) return false;
+
+        if (selectedSupplierReportKey !== '__ALL__') {
+          const supNorm = normalizeText(e.supplierName);
+          if (supNorm !== selectedSupplierReportKey) return false;
+        }
+        return true;
+      });
+    }
+
+    function toggleSupplierExpenseSelection(expenseId) {
+      if (selectedSupplierExpenseIds.has(expenseId)) {
+        selectedSupplierExpenseIds.delete(expenseId);
+      } else {
+        selectedSupplierExpenseIds.add(expenseId);
+      }
+      updateSelectedSupplierCountLabel();
+    }
+
+    function updateSelectedSupplierCountLabel() {
+      const countEl = document.getElementById('selectedSupplierCount');
+      if (countEl) countEl.textContent = String(selectedSupplierExpenseIds.size);
+    }
+
+    async function paySelectedSupplierExpenses() {
+      if (selectedSupplierExpenseIds.size === 0) {
+        showToast('Marque ao menos uma saída/peça para pagar.');
+        return;
+      }
+
+      const nowTs = Date.now();
+      const updatedDocs = [];
+      expensesData.forEach((e) => {
+        if (selectedSupplierExpenseIds.has(e.id) && e.paymentStatus === 'Não Pago') {
+          e.paymentStatus = 'Pago';
+          e.updatedAt = nowTs;
+          updatedDocs.push(e);
+        }
+      });
+
+      selectedSupplierExpenseIds.clear();
+      persistAllLocal();
+      renderPaymentTab();
+      if (updatedDocs.length > 0) {
+        await syncCollectionToCloud('expenses', updatedDocs);
+        showToast(`${updatedDocs.length} saída(s) selecionada(s) marcada(s) como Paga!`);
+      } else {
+        showToast('Os itens selecionados já estavam pagos.');
+      }
+    }
+
+    async function payAllFilteredSupplierExpenses() {
+      const range = getFinancePeriodRange(activeFinancePeriod);
+      const filtered = getFilteredSupplierExpenses(range);
+      const unpaid = filtered.filter((e) => e.paymentStatus === 'Não Pago');
+
+      if (unpaid.length === 0) {
+        showToast('Não há saídas/peças em aberto para pagar neste filtro.');
+        return;
+      }
+
+      const nowTs = Date.now();
+      const unpaidIds = new Set(unpaid.map((e) => e.id));
+      const updatedDocs = [];
+
+      expensesData.forEach((e) => {
+        if (unpaidIds.has(e.id)) {
+          e.paymentStatus = 'Pago';
+          e.updatedAt = nowTs;
+          updatedDocs.push(e);
+          selectedSupplierExpenseIds.delete(e.id);
+        }
+      });
+
+      persistAllLocal();
+      renderPaymentTab();
+      await syncCollectionToCloud('expenses', updatedDocs);
+      showToast(`Pagamento total realizado (${updatedDocs.length} item(ns))!`);
+    }
+
+    function renderSupplierExpensesSection() {
+      populateSupplierReportSelect();
+      const range = getFinancePeriodRange(activeFinancePeriod);
+      const filtered = getFilteredSupplierExpenses(range);
+
+      const unpaidItems = filtered.filter((e) => e.paymentStatus === 'Não Pago');
+      const unpaidTotalCents = unpaidItems.reduce((acc, e) => acc + (Number(e.amountCents) || 0), 0);
+
+      const sel = document.getElementById('supplierReportSelect');
+      const supplierLabel = (sel && sel.selectedIndex > 0)
+        ? sel.options[sel.selectedIndex].text
+        : 'Todos os Fornecedores';
+
+      const badgeEl = document.getElementById('supplierOpenBadge');
+      if (badgeEl) badgeEl.textContent = `Em aberto: ${formatCentsAsCurrency(unpaidTotalCents)}`;
+
+      const titleEl = document.getElementById('supplierReportTitle');
+      if (titleEl) titleEl.textContent = `Relatório de Peças em Aberto — ${supplierLabel}`;
+
+      const sumEl = document.getElementById('supplierReportSummary');
+      if (sumEl) {
+        sumEl.textContent = `${unpaidItems.length} item(ns) em aberto • Peças/Saídas em aberto: ${formatCentsAsCurrency(unpaidTotalCents)}`;
+      }
+
+      updateSelectedSupplierCountLabel();
+
+      const container = document.getElementById('supplierExpensesListContainer');
+      if (!container) return;
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="empty-box">
+            <strong>Nenhuma saída registrada para este fornecedor no período selecionado.</strong>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = '';
+      filtered.forEach((e) => {
+        const isUnpaid = e.paymentStatus === 'Não Pago';
+        const isChecked = selectedSupplierExpenseIds.has(e.id);
+        const dtBr = e.date ? e.date.split('-').reverse().join('/') : '';
+        const supInfo = [
+          e.supplierName || 'Sem fornecedor',
+          e.supplierPhone || ''
+        ].filter(Boolean).join(' • ');
+
+        const row = document.createElement('div');
+        row.className = 'supplier-item-row';
+        row.innerHTML = `
+          <label class="supplier-item-check-wrap">
+            <input
+              type="checkbox"
+              ${isChecked ? 'checked' : ''}
+              onchange="toggleSupplierExpenseSelection('${e.id}')"
+            />
+            <div>
+              <div class="ledger-title">${escapeHtml(e.description || 'Saída / Peça')}</div>
+              <div class="ledger-sub">${escapeHtml(supInfo)}${dtBr ? ' • ' + escapeHtml(dtBr) : ''} • <strong>${isUnpaid ? 'Não Pago (Em Aberto)' : 'Pago'}</strong></div>
+            </div>
+          </label>
+          <div class="ledger-right ${isUnpaid ? 'val-pending' : 'val-out'}">
+            <span>${formatCentsAsCurrency(e.amountCents)}</span>
+            <button
+              type="button"
+              class="btn ${isUnpaid ? 'btn-success' : 'btn-outline'} btn-xs"
+              onclick="toggleExpensePaymentStatus('${e.id}')"
+            >
+              ${isUnpaid ? 'Marcar Pago' : 'Marcar Não Pago'}
+            </button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
     async function addExpenseRecord() {
       const type = document.getElementById('movementType')?.value === 'in' ? 'in' : 'out';
       const desc = document.getElementById('expenseDescription').value.trim();
@@ -3240,6 +3542,7 @@
       const cur = expensesData[idx];
       cur.paymentStatus = cur.paymentStatus === 'Não Pago' ? 'Pago' : 'Não Pago';
       cur.updatedAt = Date.now();
+      selectedSupplierExpenseIds.delete(expenseId);
       persistAllLocal();
       renderPaymentTab();
       await syncCollectionToCloud('expenses', [cur]);
@@ -3248,6 +3551,7 @@
 
     async function deleteExpenseRecord(expenseId) {
       expensesData = expensesData.filter((e) => e.id !== expenseId);
+      selectedSupplierExpenseIds.delete(expenseId);
       persistAllLocal();
       await deleteDocFromCloud('expenses', expenseId);
       renderPaymentTab();
@@ -3313,6 +3617,8 @@
       document.getElementById('finTotalPending').textContent = formatCentsAsCurrency(pendingCents);
       document.getElementById('finTotalOutflows').textContent = formatCentsAsCurrency(totalOutflowsCents);
       document.getElementById('finNetBalance').textContent = formatCentsAsCurrency(netBalanceCents);
+
+      renderSupplierExpensesSection();
 
       const ledgerEntries = [];
 
