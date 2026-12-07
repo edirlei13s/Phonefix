@@ -705,6 +705,12 @@
       font-size: 0.8rem;
     }
 
+    .btn-xs {
+      padding: 4px 9px;
+      font-size: 0.73rem;
+      border-radius: 7px;
+    }
+
     .btn-primary {
       background: linear-gradient(135deg, #07142E, #040B1A);
       color: #FFFFFF;
@@ -989,6 +995,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: 12px;
       padding: 12px 14px;
       border-radius: var(--radius-sm);
@@ -1000,6 +1007,8 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
+      min-width: 190px;
+      flex: 1;
     }
 
     .ledger-title {
@@ -1016,10 +1025,10 @@
     .ledger-right {
       display: flex;
       align-items: center;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 8px;
       font-weight: 800;
       font-size: 0.92rem;
-      white-space: nowrap;
     }
 
     /* ==================== MODALS & TOASTS ==================== */
@@ -1461,7 +1470,7 @@
           <div class="finance-stat-value val-pending" id="finTotalPending">R$ 0,00</div>
         </div>
         <div class="finance-stat-card">
-          <div class="finance-stat-label">Saídas / Despesas</div>
+          <div class="finance-stat-label">Saídas Pagas</div>
           <div class="finance-stat-value val-out" id="finTotalOutflows">R$ 0,00</div>
         </div>
         <div class="finance-stat-card">
@@ -1482,6 +1491,34 @@
               <option value="out">Saída / Despesa</option>
               <option value="in">Entrada Avulsa (Sem Serviço)</option>
             </select>
+          </div>
+
+          <!-- Campos de Fornecedor (somente em Saída / Despesa) -->
+          <div id="supplierFieldsGroup" class="vertical-field-list">
+            <div class="field-item">
+              <label class="field-label" for="supplierName">
+                Fornecedor <span class="optional-tag">(Opcional — salva automaticamente)</span>
+              </label>
+              <div class="autocomplete-box" id="supplierAutocompleteBox">
+                <input type="text" id="supplierName" placeholder="Digite o nome do fornecedor..." autocomplete="off" />
+                <div class="autocomplete-dropdown" id="supplierDropdown"></div>
+              </div>
+            </div>
+
+            <div class="field-item">
+              <label class="field-label" for="supplierPhone">
+                Telefone do Fornecedor <span class="optional-tag">(Opcional)</span>
+              </label>
+              <input type="tel" id="supplierPhone" placeholder="(74) 99999-9999" maxlength="16" />
+            </div>
+
+            <div class="field-item">
+              <label class="field-label" for="expensePaymentStatus">Situação da Saída</label>
+              <select id="expensePaymentStatus">
+                <option value="Pago">Pago</option>
+                <option value="Não Pago">Não Pago (Em Aberto)</option>
+              </select>
+            </div>
           </div>
 
           <div class="field-item">
@@ -1610,6 +1647,7 @@
     const STORAGE_KEYS = {
       SERVICES: 'phonefix_services_v1',
       CLIENTS: 'phonefix_clients_v1',
+      SUPPLIERS: 'phonefix_suppliers_v1',
       CATALOG: 'phonefix_catalog_v1',
       EXPENSES: 'phonefix_expenses_v1'
     };
@@ -1648,6 +1686,7 @@
     ===================================================================== */
     let servicesData = [];
     let clientsData = [];
+    let suppliersData = [];
     let catalogData = {};
     let expensesData = [];
     let ibgeCitiesCache = {};
@@ -1787,6 +1826,11 @@
       } catch (_) { clientsData = []; }
 
       try {
+        const sup = JSON.parse(localStorage.getItem(STORAGE_KEYS.SUPPLIERS) || '[]');
+        suppliersData = Array.isArray(sup) ? sup : [];
+      } catch (_) { suppliersData = []; }
+
+      try {
         const cat = JSON.parse(localStorage.getItem(STORAGE_KEYS.CATALOG) || 'null');
         catalogData = (cat && typeof cat === 'object') ? cat : JSON.parse(JSON.stringify(DEFAULT_CATALOG));
       } catch (_) {
@@ -1803,6 +1847,7 @@
       try {
         localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(servicesData));
         localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(clientsData));
+        localStorage.setItem(STORAGE_KEYS.SUPPLIERS, JSON.stringify(suppliersData));
         localStorage.setItem(STORAGE_KEYS.CATALOG, JSON.stringify(catalogData));
         localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(expensesData));
       } catch (err) {
@@ -1863,6 +1908,9 @@
         for (const c of clientsData) {
           if (c && c.id) await firestoreDb.collection('clients').doc(String(c.id)).set(c, { merge: true });
         }
+        for (const sup of suppliersData) {
+          if (sup && sup.id) await firestoreDb.collection('suppliers').doc(String(sup.id)).set(sup, { merge: true });
+        }
         for (const e of expensesData) {
           if (e && e.id) await firestoreDb.collection('expenses').doc(String(e.id)).set(e, { merge: true });
         }
@@ -1878,9 +1926,10 @@
       if (!firestoreDb || !firebaseAuth || !firebaseAuth.currentUser || !navigator.onLine) return;
       setSyncStatus('syncing', 'Baixando dados...');
       try {
-        const [sSnap, cSnap, eSnap, catDoc] = await Promise.all([
+        const [sSnap, cSnap, supSnap, eSnap, catDoc] = await Promise.all([
           firestoreDb.collection('services').get(),
           firestoreDb.collection('clients').get(),
+          firestoreDb.collection('suppliers').get(),
           firestoreDb.collection('expenses').get(),
           firestoreDb.collection('catalog').doc('main').get()
         ]);
@@ -1890,6 +1939,9 @@
         }
         if (!cSnap.empty) {
           clientsData = cSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        }
+        if (!supSnap.empty) {
+          suppliersData = supSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
         }
         if (!eSnap.empty) {
           expensesData = eSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -2072,7 +2124,7 @@
     }
 
     /* =====================================================================
-       7. CLIENT AUTOCOMPLETE & REGISTRY
+       7. CLIENT & SUPPLIER AUTOCOMPLETE & REGISTRY
     ===================================================================== */
     function upsertClientRegistry({ name, phone, cpf, address, state, city }) {
       const cleanName = String(name || '').trim();
@@ -2137,6 +2189,65 @@
           if (c.address) document.getElementById('clientAddress').value = c.address;
           if (c.state) document.getElementById('clientState').value = c.state;
           if (c.city) document.getElementById('clientCity').value = c.city;
+          dd.classList.remove('open');
+        });
+        dd.appendChild(item);
+      });
+      dd.classList.add('open');
+    }
+
+    function upsertSupplierRegistry({ name, phone }) {
+      const cleanName = String(name || '').trim();
+      if (!cleanName) return null;
+      const norm = normalizeText(cleanName);
+      const existing = suppliersData.find((s) => normalizeText(s.name) === norm);
+
+      if (existing) {
+        existing.name = cleanName;
+        if (phone) existing.phone = phone;
+        existing.updatedAt = Date.now();
+        return existing;
+      }
+
+      const newSupplier = {
+        id: 'sup_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        name: cleanName,
+        phone: phone || '',
+        createdAt: Date.now()
+      };
+      suppliersData.unshift(newSupplier);
+      return newSupplier;
+    }
+
+    function openSupplierDropdown() {
+      const input = document.getElementById('supplierName');
+      const dd = document.getElementById('supplierDropdown');
+      if (!input || !dd) return;
+      const q = normalizeText(input.value);
+
+      const matches = suppliersData
+        .filter((s) => !q || normalizeText(s.name).includes(q) || normalizeText(s.phone).includes(q))
+        .slice(0, 15);
+
+      if (matches.length === 0) {
+        dd.classList.remove('open');
+        return;
+      }
+
+      dd.innerHTML = '';
+      matches.forEach((s) => {
+        const item = document.createElement('div');
+        item.className = 'autocomplete-option';
+        item.innerHTML = `
+          <div>
+            <div class="autocomplete-opt-main">${escapeHtml(s.name)}</div>
+            <div class="autocomplete-opt-sub">${escapeHtml(s.phone || '')}</div>
+          </div>
+          <span class="autocomplete-opt-pill">Fornecedor</span>
+        `;
+        item.addEventListener('click', () => {
+          input.value = s.name;
+          if (s.phone) document.getElementById('supplierPhone').value = maskPhoneInput(s.phone);
           dd.classList.remove('open');
         });
         dd.appendChild(item);
@@ -2994,16 +3105,18 @@
     }
 
     /* =====================================================================
-       13. PAYMENT TAB: FINANCIAL REPORT, MANUAL INFLOWS/EXPENSES & LEDGER
+       13. PAYMENT TAB: FINANCIAL REPORT, SUPPLIERS, EXPENSES & LEDGER
     ===================================================================== */
     function updateMovementFormUI() {
       const type = document.getElementById('movementType')?.value || 'out';
       const isIn = type === 'in';
+      const supplierGroup = document.getElementById('supplierFieldsGroup');
       const descLabel = document.getElementById('movementDescLabel');
       const descInput = document.getElementById('expenseDescription');
       const valLabel = document.getElementById('movementValLabel');
       const submitBtn = document.getElementById('movementSubmitBtn');
 
+      if (supplierGroup) supplierGroup.style.display = isIn ? 'none' : 'grid';
       if (descLabel) descLabel.textContent = isIn ? 'Descrição da Entrada' : 'Descrição da Saída';
       if (descInput) {
         descInput.placeholder = isIn
@@ -3066,9 +3179,14 @@
       const type = document.getElementById('movementType')?.value === 'in' ? 'in' : 'out';
       const desc = document.getElementById('expenseDescription').value.trim();
       const cents = parseBRLInputToCents(document.getElementById('expenseValue').value);
+      const supplierName = type === 'out' ? document.getElementById('supplierName').value.trim() : '';
+      const supplierPhone = type === 'out' ? document.getElementById('supplierPhone').value.trim() : '';
+      const paymentStatus = type === 'out'
+        ? (document.getElementById('expensePaymentStatus').value === 'Não Pago' ? 'Não Pago' : 'Pago')
+        : 'Pago';
 
-      if (!desc && cents <= 0) {
-        showToast(type === 'in' ? 'Informe a descrição ou o valor da entrada.' : 'Informe a descrição ou o valor da saída.');
+      if (!desc && !supplierName && cents <= 0) {
+        showToast(type === 'in' ? 'Informe a descrição ou o valor da entrada.' : 'Informe a descrição, fornecedor ou valor da saída.');
         return;
       }
 
@@ -3077,23 +3195,55 @@
       const mm = String(now.getMonth() + 1).padStart(2, '0');
       const dd = String(now.getDate()).padStart(2, '0');
 
+      const supplierObj = type === 'out' && supplierName
+        ? upsertSupplierRegistry({ name: supplierName, phone: supplierPhone })
+        : null;
+
       const exp = {
         id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         type,
-        description: desc || (type === 'in' ? 'Entrada Avulsa' : 'Saída / Despesa'),
+        description: desc || (type === 'in' ? 'Entrada Avulsa' : (supplierName || 'Saída / Despesa')),
+        supplierName,
+        supplierPhone,
+        paymentStatus,
         amountCents: cents,
         date: `${yyyy}-${mm}-${dd}`,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        updatedAt: Date.now()
       };
 
       expensesData.unshift(exp);
       persistAllLocal();
-      await syncCollectionToCloud('expenses', [exp]);
+
+      await Promise.all([
+        syncCollectionToCloud('expenses', [exp]),
+        supplierObj ? syncCollectionToCloud('suppliers', [supplierObj]) : Promise.resolve()
+      ]);
 
       document.getElementById('expenseDescription').value = '';
       document.getElementById('expenseValue').value = '0,00';
+      document.getElementById('supplierName').value = '';
+      document.getElementById('supplierPhone').value = '';
+      document.getElementById('expensePaymentStatus').value = 'Pago';
+
       renderPaymentTab();
-      showToast(type === 'in' ? 'Entrada avulsa registrada!' : 'Saída registrada!');
+      showToast(
+        type === 'in'
+          ? 'Entrada avulsa registrada!'
+          : (paymentStatus === 'Pago' ? 'Saída paga registrada!' : 'Saída registrada como Não Pago!')
+      );
+    }
+
+    async function toggleExpensePaymentStatus(expenseId) {
+      const idx = expensesData.findIndex((e) => e.id === expenseId);
+      if (idx < 0) return;
+      const cur = expensesData[idx];
+      cur.paymentStatus = cur.paymentStatus === 'Não Pago' ? 'Pago' : 'Não Pago';
+      cur.updatedAt = Date.now();
+      persistAllLocal();
+      renderPaymentTab();
+      await syncCollectionToCloud('expenses', [cur]);
+      showToast(`Saída marcada como ${cur.paymentStatus}.`);
     }
 
     async function deleteExpenseRecord(expenseId) {
@@ -3128,7 +3278,7 @@
       const filteredServices = getFilteredServicesForPayment(range);
 
       const filteredExpenses = expensesData.filter((e) => {
-        const ts = parseRecordTimestamp(e.date, e.createdAt);
+        const ts = parseRecordTimestamp(e.date, e.updatedAt || e.createdAt);
         return isWithinFinancePeriod(ts, range);
       });
 
@@ -3144,19 +3294,19 @@
       });
 
       let manualInflowsCents = 0;
-      let manualExpensesCents = 0;
+      let paidManualExpensesCents = 0;
 
       filteredExpenses.forEach((e) => {
         const amt = Number(e.amountCents) || 0;
         if (e.type === 'in') {
           manualInflowsCents += amt;
-        } else {
-          manualExpensesCents += amt;
+        } else if (e.paymentStatus !== 'Não Pago') {
+          paidManualExpensesCents += amt;
         }
       });
 
       paidCents += manualInflowsCents;
-      const totalOutflowsCents = manualExpensesCents + partsOutflowCents;
+      const totalOutflowsCents = paidManualExpensesCents + partsOutflowCents;
       const netBalanceCents = paidCents - totalOutflowsCents;
 
       document.getElementById('finTotalPaid').textContent = formatCentsAsCurrency(paidCents);
@@ -3176,7 +3326,9 @@
             sub: `Entrada (Pago)${dateBr ? ' • ' + dateBr : ''}`,
             amountCents: Number(s.serviceValueCents) || 0,
             ts: s.updatedAt || s.createdAt || 0,
-            deletableExpenseId: null
+            deletableExpenseId: null,
+            toggleExpenseId: null,
+            isUnpaidExpense: false
           });
         } else {
           ledgerEntries.push({
@@ -3185,7 +3337,9 @@
             sub: `A Receber (Não Pago)${dateBr ? ' • ' + dateBr : ''}`,
             amountCents: Number(s.serviceValueCents) || 0,
             ts: s.updatedAt || s.createdAt || 0,
-            deletableExpenseId: null
+            deletableExpenseId: null,
+            toggleExpenseId: null,
+            isUnpaidExpense: false
           });
         }
 
@@ -3196,21 +3350,37 @@
             sub: `Saída de Peça${dateBr ? ' • ' + dateBr : ''}`,
             amountCents: Number(s.partValueCents) || 0,
             ts: s.createdAt || 0,
-            deletableExpenseId: null
+            deletableExpenseId: null,
+            toggleExpenseId: null,
+            isUnpaidExpense: false
           });
         }
       });
 
       filteredExpenses.forEach((e) => {
         const isIn = e.type === 'in';
+        const isUnpaidOut = !isIn && e.paymentStatus === 'Não Pago';
         const expDateBr = e.date ? e.date.split('-').reverse().join('/') : '';
+        const supParts = [
+          e.supplierName ? `Fornecedor: ${e.supplierName}` : '',
+          e.supplierPhone ? e.supplierPhone : ''
+        ].filter(Boolean).join(' • ');
+
+        let subLabel = isIn
+          ? 'Entrada Avulsa'
+          : (isUnpaidOut ? 'Saída Não Paga (Em Aberto)' : 'Saída Paga');
+        if (supParts) subLabel += ` • ${supParts}`;
+        if (expDateBr) subLabel += ` • ${expDateBr}`;
+
         ledgerEntries.push({
-          kind: isIn ? 'in' : 'out',
+          kind: isIn ? 'in' : (isUnpaidOut ? 'pending' : 'out'),
           title: e.description || (isIn ? 'Entrada Avulsa' : 'Saída / Despesa'),
-          sub: `${isIn ? 'Entrada Avulsa' : 'Saída / Despesa'}${expDateBr ? ' • ' + expDateBr : ''}`,
+          sub: subLabel,
           amountCents: Number(e.amountCents) || 0,
-          ts: e.createdAt || 0,
-          deletableExpenseId: e.id
+          ts: e.updatedAt || e.createdAt || 0,
+          deletableExpenseId: e.id,
+          toggleExpenseId: isIn ? null : e.id,
+          isUnpaidExpense: isUnpaidOut
         });
       });
 
@@ -3241,8 +3411,12 @@
           colorClass = 'val-out';
         }
 
+        const toggleBtn = item.toggleExpenseId
+          ? `<button type="button" class="btn ${item.isUnpaidExpense ? 'btn-success' : 'btn-outline'} btn-xs" onclick="toggleExpensePaymentStatus('${item.toggleExpenseId}')">${item.isUnpaidExpense ? 'Marcar Pago' : 'Marcar Não Pago'}</button>`
+          : '';
+
         const delBtn = item.deletableExpenseId
-          ? `<button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteExpenseRecord('${item.deletableExpenseId}')">&times;</button>`
+          ? `<button type="button" class="btn btn-danger-outline btn-xs" onclick="deleteExpenseRecord('${item.deletableExpenseId}')">&times;</button>`
           : '';
 
         row.innerHTML = `
@@ -3252,6 +3426,7 @@
           </div>
           <div class="ledger-right ${colorClass}">
             <span>${sign}${formatCentsAsCurrency(item.amountCents)}</span>
+            ${toggleBtn}
             ${delBtn}
           </div>
         `;
@@ -3278,6 +3453,10 @@
         e.target.value = maskPhoneInput(e.target.value);
       });
 
+      document.getElementById('supplierPhone').addEventListener('input', (e) => {
+        e.target.value = maskPhoneInput(e.target.value);
+      });
+
       document.getElementById('clientCpf').addEventListener('input', (e) => {
         e.target.value = maskCpfInput(e.target.value);
       });
@@ -3285,6 +3464,10 @@
       const clientInput = document.getElementById('clientName');
       clientInput.addEventListener('focus', openFormClientDropdown);
       clientInput.addEventListener('input', openFormClientDropdown);
+
+      const supplierInput = document.getElementById('supplierName');
+      supplierInput.addEventListener('focus', openSupplierDropdown);
+      supplierInput.addEventListener('input', openSupplierDropdown);
 
       const cityInput = document.getElementById('clientCity');
       cityInput.addEventListener('focus', openCityDropdown);
