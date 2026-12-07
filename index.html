@@ -1453,7 +1453,7 @@
 
       <div class="finance-summary-grid">
         <div class="finance-stat-card">
-          <div class="finance-stat-label">Entradas (Serviços Pagos)</div>
+          <div class="finance-stat-label">Entradas (Pagos + Avulsas)</div>
           <div class="finance-stat-value val-in" id="finTotalPaid">R$ 0,00</div>
         </div>
         <div class="finance-stat-card">
@@ -1472,17 +1472,25 @@
 
       <div class="card">
         <div class="card-title-row">
-          <h2 class="card-heading">Registrar Saída / Despesa</h2>
+          <h2 class="card-heading">Registrar Entrada ou Saída Avulsa</h2>
         </div>
 
         <div class="vertical-field-list">
           <div class="field-item">
-            <label class="field-label" for="expenseDescription">Descrição da Saída</label>
+            <label class="field-label" for="movementType">Tipo de Lançamento</label>
+            <select id="movementType" onchange="updateMovementFormUI()">
+              <option value="out">Saída / Despesa</option>
+              <option value="in">Entrada Avulsa (Sem Serviço)</option>
+            </select>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label" for="expenseDescription" id="movementDescLabel">Descrição da Saída</label>
             <input type="text" id="expenseDescription" placeholder="Ex: Compra de tela, cola, ferramenta, energia..." />
           </div>
 
           <div class="field-item">
-            <label class="field-label" for="expenseValue">
+            <label class="field-label" for="expenseValue" id="movementValLabel">
               Valor da Saída <span class="optional-tag">(Opcional)</span>
             </label>
             <div class="currency-field-wrap">
@@ -1492,7 +1500,7 @@
           </div>
 
           <div class="field-item">
-            <button type="button" class="btn btn-primary" onclick="addExpenseRecord()">
+            <button type="button" class="btn btn-primary" id="movementSubmitBtn" onclick="addExpenseRecord()">
               &#10133; Registrar Saída
             </button>
           </div>
@@ -2831,7 +2839,6 @@
       const first = unpaid[0];
       const remainingCents = totalOpenCents - paidNowCents;
 
-      // Remove itens em aberto abatidos e cria o registro Pago + restante Não Pago
       const removeIds = new Set(unpaid.map((s) => s.id));
       servicesData = servicesData.filter((s) => !removeIds.has(s.id));
 
@@ -2987,8 +2994,32 @@
     }
 
     /* =====================================================================
-       13. PAYMENT TAB: FINANCIAL REPORT, EXPENSES & LEDGER
+       13. PAYMENT TAB: FINANCIAL REPORT, MANUAL INFLOWS/EXPENSES & LEDGER
     ===================================================================== */
+    function updateMovementFormUI() {
+      const type = document.getElementById('movementType')?.value || 'out';
+      const isIn = type === 'in';
+      const descLabel = document.getElementById('movementDescLabel');
+      const descInput = document.getElementById('expenseDescription');
+      const valLabel = document.getElementById('movementValLabel');
+      const submitBtn = document.getElementById('movementSubmitBtn');
+
+      if (descLabel) descLabel.textContent = isIn ? 'Descrição da Entrada' : 'Descrição da Saída';
+      if (descInput) {
+        descInput.placeholder = isIn
+          ? 'Ex: Venda de acessório, aporte de caixa, acerto avulso...'
+          : 'Ex: Compra de tela, cola, ferramenta, energia...';
+      }
+      if (valLabel) {
+        valLabel.innerHTML = isIn
+          ? 'Valor da Entrada <span class="optional-tag">(Opcional)</span>'
+          : 'Valor da Saída <span class="optional-tag">(Opcional)</span>';
+      }
+      if (submitBtn) {
+        submitBtn.innerHTML = isIn ? '&#10133; Registrar Entrada' : '&#10133; Registrar Saída';
+      }
+    }
+
     function setFinancePeriodFilter(period) {
       activeFinancePeriod = period;
       document.getElementById('finPeriodWeek').classList.toggle('active', period === 'WEEK');
@@ -3032,11 +3063,12 @@
     }
 
     async function addExpenseRecord() {
+      const type = document.getElementById('movementType')?.value === 'in' ? 'in' : 'out';
       const desc = document.getElementById('expenseDescription').value.trim();
       const cents = parseBRLInputToCents(document.getElementById('expenseValue').value);
 
       if (!desc && cents <= 0) {
-        showToast('Informe a descrição ou o valor da saída.');
+        showToast(type === 'in' ? 'Informe a descrição ou o valor da entrada.' : 'Informe a descrição ou o valor da saída.');
         return;
       }
 
@@ -3047,7 +3079,8 @@
 
       const exp = {
         id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        description: desc || 'Saída / Despesa',
+        type,
+        description: desc || (type === 'in' ? 'Entrada Avulsa' : 'Saída / Despesa'),
         amountCents: cents,
         date: `${yyyy}-${mm}-${dd}`,
         createdAt: Date.now()
@@ -3060,7 +3093,7 @@
       document.getElementById('expenseDescription').value = '';
       document.getElementById('expenseValue').value = '0,00';
       renderPaymentTab();
-      showToast('Saída registrada!');
+      showToast(type === 'in' ? 'Entrada avulsa registrada!' : 'Saída registrada!');
     }
 
     async function deleteExpenseRecord(expenseId) {
@@ -3068,7 +3101,7 @@
       persistAllLocal();
       await deleteDocFromCloud('expenses', expenseId);
       renderPaymentTab();
-      showToast('Saída removida.');
+      showToast('Lançamento removido.');
     }
 
     function renderPaymentTab() {
@@ -3110,7 +3143,19 @@
         }
       });
 
-      const manualExpensesCents = filteredExpenses.reduce((sum, e) => sum + (Number(e.amountCents) || 0), 0);
+      let manualInflowsCents = 0;
+      let manualExpensesCents = 0;
+
+      filteredExpenses.forEach((e) => {
+        const amt = Number(e.amountCents) || 0;
+        if (e.type === 'in') {
+          manualInflowsCents += amt;
+        } else {
+          manualExpensesCents += amt;
+        }
+      });
+
+      paidCents += manualInflowsCents;
       const totalOutflowsCents = manualExpensesCents + partsOutflowCents;
       const netBalanceCents = paidCents - totalOutflowsCents;
 
@@ -3157,11 +3202,12 @@
       });
 
       filteredExpenses.forEach((e) => {
+        const isIn = e.type === 'in';
         const expDateBr = e.date ? e.date.split('-').reverse().join('/') : '';
         ledgerEntries.push({
-          kind: 'out',
-          title: e.description || 'Saída / Despesa',
-          sub: `Saída / Despesa${expDateBr ? ' • ' + expDateBr : ''}`,
+          kind: isIn ? 'in' : 'out',
+          title: e.description || (isIn ? 'Entrada Avulsa' : 'Saída / Despesa'),
+          sub: `${isIn ? 'Entrada Avulsa' : 'Saída / Despesa'}${expDateBr ? ' • ' + expDateBr : ''}`,
           amountCents: Number(e.amountCents) || 0,
           ts: e.createdAt || 0,
           deletableExpenseId: e.id
@@ -3284,6 +3330,7 @@
       });
 
       updateServicesCountBadge();
+      updateMovementFormUI();
       renderServicesTab();
       renderPaymentTab();
       refreshNetworkSyncStatus();
