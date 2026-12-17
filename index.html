@@ -1606,10 +1606,10 @@
         </div>
       </div>
 
-      <!-- ==================== SAÍDAS & PEÇAS POR FORNECEDOR ==================== -->
+      <!-- ==================== SAÍDAS & PEÇAS EM ABERTO POR FORNECEDOR ==================== -->
       <div class="card">
         <div class="card-title-row">
-          <h2 class="card-heading">Saídas &amp; Peças por Fornecedor</h2>
+          <h2 class="card-heading">Saídas &amp; Peças em Aberto por Fornecedor</h2>
           <span id="supplierOpenBadge" style="font-size:0.76rem; font-weight:800; color:#B91C1C; background:#FEE2E2; padding:4px 10px; border-radius:999px;">
             Em aberto: R$ 0,00
           </span>
@@ -3319,6 +3319,7 @@
     function getFilteredSupplierExpenses(range) {
       return expensesData.filter((e) => {
         if (e.type === 'in') return false;
+        if (e.paymentStatus === 'Pago') return false;
         const ts = parseRecordTimestamp(e.date, e.updatedAt || e.createdAt);
         if (!isWithinFinancePeriod(ts, range)) return false;
 
@@ -3373,8 +3374,7 @@
 
     async function payAllFilteredSupplierExpenses() {
       const range = getFinancePeriodRange(activeFinancePeriod);
-      const filtered = getFilteredSupplierExpenses(range);
-      const unpaid = filtered.filter((e) => e.paymentStatus === 'Não Pago');
+      const unpaid = getFilteredSupplierExpenses(range);
 
       if (unpaid.length === 0) {
         showToast('Não há saídas/peças em aberto para pagar neste filtro.');
@@ -3403,9 +3403,7 @@
     function renderSupplierExpensesSection() {
       populateSupplierReportSelect();
       const range = getFinancePeriodRange(activeFinancePeriod);
-      const filtered = getFilteredSupplierExpenses(range);
-
-      const unpaidItems = filtered.filter((e) => e.paymentStatus === 'Não Pago');
+      const unpaidItems = getFilteredSupplierExpenses(range);
       const unpaidTotalCents = unpaidItems.reduce((acc, e) => acc + (Number(e.amountCents) || 0), 0);
 
       const sel = document.getElementById('supplierReportSelect');
@@ -3429,18 +3427,17 @@
       const container = document.getElementById('supplierExpensesListContainer');
       if (!container) return;
 
-      if (filtered.length === 0) {
+      if (unpaidItems.length === 0) {
         container.innerHTML = `
           <div class="empty-box">
-            <strong>Nenhuma saída registrada para este fornecedor no período selecionado.</strong>
+            <strong>Nenhuma saída em aberto para este fornecedor no período selecionado.</strong>
           </div>
         `;
         return;
       }
 
       container.innerHTML = '';
-      filtered.forEach((e) => {
-        const isUnpaid = e.paymentStatus === 'Não Pago';
+      unpaidItems.forEach((e) => {
         const isChecked = selectedSupplierExpenseIds.has(e.id);
         const dtBr = e.date ? e.date.split('-').reverse().join('/') : '';
         const supInfo = [
@@ -3459,17 +3456,17 @@
             />
             <div>
               <div class="ledger-title">${escapeHtml(e.description || 'Saída / Peça')}</div>
-              <div class="ledger-sub">${escapeHtml(supInfo)}${dtBr ? ' • ' + escapeHtml(dtBr) : ''} • <strong>${isUnpaid ? 'Não Pago (Em Aberto)' : 'Pago'}</strong></div>
+              <div class="ledger-sub">${escapeHtml(supInfo)}${dtBr ? ' • ' + escapeHtml(dtBr) : ''} • <strong>Não Pago (Em Aberto)</strong></div>
             </div>
           </label>
-          <div class="ledger-right ${isUnpaid ? 'val-pending' : 'val-out'}">
+          <div class="ledger-right val-pending">
             <span>${formatCentsAsCurrency(e.amountCents)}</span>
             <button
               type="button"
-              class="btn ${isUnpaid ? 'btn-success' : 'btn-outline'} btn-xs"
+              class="btn btn-success btn-xs"
               onclick="toggleExpensePaymentStatus('${e.id}')"
             >
-              ${isUnpaid ? 'Marcar Pago' : 'Marcar Não Pago'}
+              Marcar Pago
             </button>
           </div>
         `;
@@ -3829,4 +3826,3 @@
   </script>
 </body>
 </html>
-
